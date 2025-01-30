@@ -1,29 +1,13 @@
-import spacy
-import logging
 import re
+import logging
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Initialize spaCy model with error handling
-try:
-    nlp = spacy.load("en_core_web_sm")
-    logger.info("Successfully loaded spaCy model")
-except OSError as e:
-    logger.error(f"Error loading spaCy model: {str(e)}")
-    logger.info("Attempting to download spaCy model...")
-    try:
-        spacy.cli.download("en_core_web_sm")
-        nlp = spacy.load("en_core_web_sm")
-        logger.info("Successfully downloaded and loaded spaCy model")
-    except Exception as e:
-        logger.error(f"Failed to download spaCy model: {str(e)}")
-        raise
-
 def extract_legal_entities(text):
     """
-    Extract legal entities and concepts from case text.
+    Extract legal entities and concepts from case text using regex patterns.
     """
     if not text:
         logger.warning("No text provided for entity extraction")
@@ -34,29 +18,13 @@ def extract_legal_entities(text):
         }
 
     try:
-        logger.info("Processing text for entity extraction...")
-        doc = nlp(text)
-
-        # Extract entities
-        legal_refs = []
-        organizations = []
-        key_terms = []
-
         # Legal reference patterns
         legal_patterns = [
-            r'\[\d{4}\]\s*EWHC\s*\d+',  # Case citations
-            r'Section\s+\d+',            # Statute sections
-            r'Article\s+\d+',            # Legal articles
-            r'Schedule\s+\d+'            # Schedules
+            r'\[\d{4}\]\s*EWHC\s*\d+\s*\(TCC\)',  # Case citations
+            r'Section\s+\d+',                       # Statute sections
+            r'Article\s+\d+',                       # Legal articles
+            r'Schedule\s+\d+'                       # Schedules
         ]
-
-        # Find legal references using patterns
-        for pattern in legal_patterns:
-            matches = re.finditer(pattern, text, re.IGNORECASE)
-            found_refs = [match.group() for match in matches]
-            legal_refs.extend(found_refs)
-            if found_refs:
-                logger.info(f"Found legal references matching pattern {pattern}: {found_refs}")
 
         # Construction contract terms
         construction_terms = [
@@ -65,21 +33,31 @@ def extract_legal_entities(text):
             'extension of time', 'payment notice', 'retention'
         ]
 
-        # Extract named entities
-        for ent in doc.ents:
-            if ent.label_ == 'ORG':
-                organizations.append(ent.text)
-                logger.debug(f"Found organization: {ent.text}")
-            elif ent.label_ in ['LAW', 'GPE']:
-                legal_refs.append(ent.text)
-                logger.debug(f"Found legal reference: {ent.text}")
+        # Extract legal references
+        legal_refs = []
+        for pattern in legal_patterns:
+            matches = re.finditer(pattern, text, re.IGNORECASE)
+            found_refs = [match.group() for match in matches]
+            legal_refs.extend(found_refs)
 
-        # Extract construction-specific terms
+        # Extract construction terms
+        key_terms = []
         text_lower = text.lower()
         for term in construction_terms:
             if term.lower() in text_lower:
                 key_terms.append(term)
-                logger.debug(f"Found key term: {term}")
+
+        # Simple organization extraction (looking for Ltd, Limited, PLC, etc.)
+        org_patterns = [
+            r'[A-Z][A-Za-z\s]+(?:Ltd|Limited|PLC|LLC|LLP|Inc|Incorporated)',
+            r'[A-Z][A-Za-z\s]+\s+Company'
+        ]
+
+        organizations = []
+        for pattern in org_patterns:
+            matches = re.finditer(pattern, text)
+            orgs = [match.group() for match in matches]
+            organizations.extend(orgs)
 
         result = {
             'Legal References': list(set(legal_refs)),
@@ -87,7 +65,7 @@ def extract_legal_entities(text):
             'Key Terms': list(set(key_terms))
         }
 
-        logger.info(f"Extracted {len(result['Legal References'])} legal references, "
+        logger.info(f"Extracted entities: {len(result['Legal References'])} legal references, "
                    f"{len(result['Organizations'])} organizations, "
                    f"{len(result['Key Terms'])} key terms")
 
@@ -103,7 +81,7 @@ def extract_legal_entities(text):
 
 def analyze_case_text(text):
     """
-    Perform basic analysis of case text.
+    Perform basic analysis of case text using regex patterns.
     """
     if not text:
         logger.warning("No text provided for analysis")
@@ -113,50 +91,45 @@ def analyze_case_text(text):
         }
 
     try:
-        logger.info("Analyzing case text...")
-        doc = nlp(text)
-
-        # Extract main topics (using noun chunks and named entities)
-        topics = []
-
-        # Add relevant named entities as topics
-        for ent in doc.ents:
-            if ent.label_ in ['ORG', 'LAW', 'GPE'] and len(ent.text.split()) > 1:
-                topics.append(ent.text)
-                logger.debug(f"Found topic from entity: {ent.text}")
-
-        # Add noun chunks as topics
-        for chunk in doc.noun_chunks:
-            if len(chunk.text.split()) > 1:  # Only multi-word phrases
-                clean_chunk = chunk.text.strip()
-                topics.append(clean_chunk)
-                logger.debug(f"Found topic from noun chunk: {clean_chunk}")
-
         # Basic sentiment analysis
         positive_words = ['granted', 'allowed', 'succeeded', 'upheld', 'accepted']
         negative_words = ['dismissed', 'rejected', 'failed', 'denied', 'refused']
 
-        sentiment = 'Neutral'
         text_lower = text.lower()
 
+        # Determine sentiment
+        sentiment = 'Neutral'
         if any(word in text_lower for word in positive_words):
             sentiment = 'Positive'
         elif any(word in text_lower for word in negative_words):
             sentiment = 'Negative'
 
-        # Remove duplicates and limit to top 5 most relevant topics
-        unique_topics = list(set(topics))
-        relevant_topics = [topic for topic in unique_topics 
-                         if any(term in topic.lower() 
-                               for term in ['contract', 'construction', 'claim', 'damage', 'breach', 'payment'])][:5]
+        # Extract topics using regex patterns
+        topic_patterns = [
+            r'(?:breach of|breaches of)\s+\w+',
+            r'(?:claim|claims) for\s+[^.]+',
+            r'(?:damages|compensation) for\s+[^.]+',
+            r'(?:contract|contracts)\s+[^.]+',
+            r'(?:construction of|construction)\s+[^.]+',
+            r'(?:payment|payments)\s+[^.]+'
+        ]
 
-        result = {
+        topics = []
+        for pattern in topic_patterns:
+            matches = re.finditer(pattern, text_lower)
+            found_topics = [match.group().strip() for match in matches]
+            topics.extend(found_topics)
+
+        # Clean and limit topics
+        unique_topics = list(set(topics))
+        relevant_topics = [topic.capitalize() for topic in unique_topics][:5]
+
+        logger.info(f"Analysis complete. Found {len(relevant_topics)} topics. Sentiment: {sentiment}")
+
+        return {
             'topics': relevant_topics,
             'sentiment': sentiment
         }
-
-        logger.info(f"Analysis complete. Found {len(relevant_topics)} relevant topics. Sentiment: {sentiment}")
-        return result
 
     except Exception as e:
         logger.error(f"Error analyzing case text: {str(e)}")
